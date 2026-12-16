@@ -4,9 +4,9 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "المنطقة الجغرافية للموارد (مثل me-central2 أو europe-west1)"
+  description = "المنطقة الجغرافية للموارد (مثل us-central1 أو europe-west1 أو me-central2)"
   type        = string
-  default     = "me-central2"
+  default     = "us-central1"
 }
 
 variable "environment" {
