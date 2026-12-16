@@ -1,0 +1,4 @@
+functions-framework==3.9.2
+cloudevents==1.11.0
+google-cloud-storage==2.18.2
+python-magic==0.4.27
