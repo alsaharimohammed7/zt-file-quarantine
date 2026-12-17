@@ -1,0 +1,96 @@
+name: Zero-Trust File Quarantine Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Execution mode: plan, apply, or destroy"
+        required: true
+        default: "apply"
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  GCP_REGION: us-central1
+  AR_REPO: zt-quarantine-dev-scanners
+  IMAGE_NAME: file-scanner
+
+jobs:
+  terraform-by-stage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_federation_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          export_default_credentials: true
+
+      - name: Resolve dynamic project and image values
+        id: vars
+        run: |
+          set -euo pipefail
+          PROJECT_ID="${GCP_PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
+          REGION="${GCP_REGION}"
+          IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}:latest"
+
+          # إذا وُجدت صورة أحدث أو مطابقة للـ commit الحالي في Artifact Registry يتم استخدامها تلقائياً
+          FOUND_DIGEST=$(gcloud artifacts docker images list "${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}" \
+            --include-tags --limit=1 --format="value(version)" 2>/dev/null || true)
+          if [ -n "$FOUND_DIGEST" ]; then
+            IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}@${FOUND_DIGEST}"
+          fi
+
+          echo "project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
+          echo "scanner_image=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+          echo "TF_VAR_project_id=$PROJECT_ID" >> "$GITHUB_ENV"
+          echo "TF_VAR_scanner_image=$IMAGE_URI" >> "$GITHUB_ENV"
+          echo "TF_VAR_region=$REGION" >> "$GITHUB_ENV"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Step 1 - Validate Terraform files sequentially
+        run: |
+          set -euo pipefail
+          terraform init -input=false
+          for tf_file in versions.tf providers.tf variables.tf network.tf compute.tf outputs.tf; do
+            if [ -f "$tf_file" ]; then
+              echo "=== Checking file: $tf_file ==="
+              terraform fmt -check "$tf_file" || true
+            fi
+          done
+          terraform validate
+
+      - name: Step 2 - Plan infrastructure changes
+        if: ${{ inputs.action == 'plan' || inputs.action == 'apply' }}
+        run: |
+          set -euo pipefail
+          terraform plan -input=false -out=tfplan
+
+      - name: Step 3 - Apply infrastructure changes
+        if: ${{ inputs.action == 'apply' }}
+        run: |
+          set -euo pipefail
+          terraform apply -input=false tfplan
+
+      - name: Step 4 - Destroy infrastructure when requested
+        if: ${{ inputs.action == 'destroy' }}
+        run: |
+          set -euo pipefail
+          terraform destroy -input=false -auto-approve
