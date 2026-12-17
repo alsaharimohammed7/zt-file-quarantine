@@ -1,19 +1,15 @@
-name: Zero-Trust File Quarantine Pipeline
+name: Zero-Trust File Quarantine (Plan with Approval Gate)
 
 on:
   workflow_dispatch:
     inputs:
-      action:
-        description: "Execution mode: plan, apply, or destroy"
-        required: true
-        default: "plan"
-        type: choice
-        options:
-          - plan
-          - apply
-          - destroy
+      project_id:
+        description: "GCP Project ID (leave blank to use GCP_PROJECT_ID secret)"
+        required: false
+        default: ""
+        type: string
       environment:
-        description: "Target environment (must match variables.tf validation)"
+        description: "Target environment: dev, staging, or prod"
         required: true
         default: "dev"
         type: choice
@@ -26,13 +22,21 @@ on:
         required: true
         default: "us-central1"
         type: string
+      action:
+        description: "Execution after approval: apply or destroy"
+        required: true
+        default: "apply"
+        type: choice
+        options:
+          - apply
+          - destroy
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: terraform-${{ inputs.environment }}
+  group: zt-quarantine-${{ inputs.environment }}
   cancel-in-progress: false
 
 env:
@@ -41,105 +45,85 @@ env:
   APP_DIR: scanner-app
 
 jobs:
-  terraform-by-stage:
+  prepare-and-plan:
     runs-on: ubuntu-latest
+    outputs:
+      project_id: ${{ steps.resolve_vars.outputs.project_id }}
+      region: ${{ steps.resolve_vars.outputs.region }}
+      environment: ${{ steps.resolve_vars.outputs.environment }}
+      scanner_image: ${{ steps.resolve_vars.outputs.scanner_image }}
+
     steps:
-      - name: Checkout repository
+      - name: Checkout repository from Git
         uses: actions/checkout@v4
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
-         workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
       - name: Set up gcloud CLI
         uses: google-github-actions/setup-gcloud@v2
         with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          project_id: ${{ inputs.project_id || secrets.GCP_PROJECT_ID }}
           export_default_credentials: true
 
-      - name: Set up Docker Buildx
-        if: ${{ inputs.action == 'plan' || inputs.action == 'apply' }}
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build and push scanner-app image to Artifact Registry
-        if: ${{ inputs.action == 'plan' || inputs.action == 'apply' }}
+      - name: Resolve variables and prepare image
+        id: resolve_vars
         run: |
           set -euo pipefail
-          PROJECT_ID="${GCP_PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
+          PROJECT_ID="${{ inputs.project_id }}"
+          if [ -z "$PROJECT_ID" ]; then
+            PROJECT_ID="${secrets.GCP_PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
+          fi
           REGION="${{ inputs.region }}"
           ENV_NAME="${{ inputs.environment }}"
           REGISTRY_HOST="${REGION}-docker.pkg.dev"
           IMAGE_BASE="${REGISTRY_HOST}/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
           TAG_SHA="${GITHUB_SHA::12}"
 
-          gcloud auth configure-docker "${REGISTRY_HOST}" --quiet
-
-          docker build \
-            -t "${IMAGE_BASE}:${TAG_SHA}" \
-            -t "${IMAGE_BASE}:latest" \
-            "${APP_DIR}"
-
-          docker push "${IMAGE_BASE}:${TAG_SHA}"
-          docker push "${IMAGE_BASE}:latest"
-
-          DIGEST=$(gcloud artifacts docker images describe "${IMAGE_BASE}:${TAG_SHA}" \
-            --format="value(image_summary.digest)" 2>/dev/null || true)
-
-          if [ -n "$DIGEST" ]; then
-            FINAL_IMAGE="${IMAGE_BASE}@${DIGEST}"
+          if [ "${{ inputs.action }}" = "apply" ]; then
+            gcloud auth configure-docker "${REGISTRY_HOST}" --quiet
+            docker build -t "${IMAGE_BASE}:${TAG_SHA}" -t "${IMAGE_BASE}:latest" "${APP_DIR}"
+            docker push "${IMAGE_BASE}:${TAG_SHA}"
+            docker push "${IMAGE_BASE}:latest"
+            DIGEST=$(gcloud artifacts docker images describe "${IMAGE_BASE}:${TAG_SHA}" \
+              --format="value(image_summary.digest)" 2>/dev/null || true)
+            FINAL_IMAGE="${DIGEST:+${IMAGE_BASE}@${DIGEST}}"
+            FINAL_IMAGE="${FINAL_IMAGE:-${IMAGE_BASE}:${TAG_SHA}}"
           else
-            FINAL_IMAGE="${IMAGE_BASE}:${TAG_SHA}"
+            DIGEST=$(gcloud artifacts docker images list "${IMAGE_BASE}" \
+              --include-tags --limit=1 --format="value(version)" 2>/dev/null || true)
+            FINAL_IMAGE="${DIGEST:+${IMAGE_BASE}@${DIGEST}}"
+            FINAL_IMAGE="${FINAL_IMAGE:-${IMAGE_BASE}:latest}"
           fi
+
+          echo "project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
+          echo "region=$REGION" >> "$GITHUB_OUTPUT"
+          echo "environment=$ENV_NAME" >> "$GITHUB_OUTPUT"
+          echo "scanner_image=$FINAL_IMAGE" >> "$GITHUB_OUTPUT"
 
           echo "TF_VAR_project_id=$PROJECT_ID" >> "$GITHUB_ENV"
           echo "TF_VAR_region=$REGION" >> "$GITHUB_ENV"
           echo "TF_VAR_environment=$ENV_NAME" >> "$GITHUB_ENV"
           echo "TF_VAR_scanner_image=$FINAL_IMAGE" >> "$GITHUB_ENV"
 
-      - name: Resolve environment variables for destroy
-        if: ${{ inputs.action == 'destroy' }}
-        run: |
-          set -euo pipefail
-          PROJECT_ID="${GCP_PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
-          REGION="${{ inputs.region }}"
-          ENV_NAME="${{ inputs.environment }}"
-          IMAGE_BASE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
-
-          DIGEST=$(gcloud artifacts docker images list "${IMAGE_BASE}" \
-            --include-tags --limit=1 --format="value(version)" 2>/dev/null || true)
-
-          if [ -n "$DIGEST" ]; then
-            DESTROY_IMAGE="${IMAGE_BASE}@${DIGEST}"
-          else
-            DESTROY_IMAGE="${IMAGE_BASE}:latest"
-          fi
-
-          echo "TF_VAR_project_id=$PROJECT_ID" >> "$GITHUB_ENV"
-          echo "TF_VAR_region=$REGION" >> "$GITHUB_ENV"
-          echo "TF_VAR_environment=$ENV_NAME" >> "$GITHUB_ENV"
-          echo "TF_VAR_scanner_image=$DESTROY_IMAGE" >> "$GITHUB_ENV"
-
       - name: Auto-check repo files and ensure GCS backend block
         run: |
           set -euo pipefail
-
           test -f variables.tf
           test -d scanner-app
           test -f scanner-app/Dockerfile
 
           if ! grep -rn 'backend\s*"gcs"' *.tf 2>/dev/null; then
             printf 'terraform {\n  backend "gcs" {}\n}\n' > backend.tf
-            echo "Created backend.tf automatically for GCS state isolation."
-          else
-            echo "GCS backend block already exists."
           fi
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
 
-      - name: Step 1 - Init GCS backend and validate Terraform files sequentially
+      - name: Init, validate, and generate Terraform plan
         run: |
           set -euo pipefail
           STATE_BUCKET="zt-tfstate-${TF_VAR_project_id}"
@@ -149,28 +133,63 @@ jobs:
             -backend-config="bucket=${STATE_BUCKET}" \
             -backend-config="prefix=${STATE_PREFIX}"
 
-          for tf_file in versions.tf providers.tf variables.tf network.tf compute.tf outputs.tf; do
-            if [ -f "$tf_file" ]; then
-              echo "=== Checking file: $tf_file ==="
-              terraform fmt -check "$tf_file" || true
-            fi
-          done
           terraform validate
+          terraform plan -input=false
 
-      - name: Step 2 - Plan infrastructure changes
-        if: ${{ inputs.action == 'plan' || inputs.action == 'apply' }}
+  execute-with-approval:
+    needs: prepare-and-plan
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - name: Checkout repository from Git
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ needs.prepare-and-plan.outputs.project_id }}
+          export_default_credentials: true
+
+      - name: Export Terraform variables from plan stage
         run: |
           set -euo pipefail
-          terraform plan -input=false -out=tfplan
+          echo "TF_VAR_project_id=${{ needs.prepare-and-plan.outputs.project_id }}" >> "$GITHUB_ENV"
+          echo "TF_VAR_region=${{ needs.prepare-and-plan.outputs.region }}" >> "$GITHUB_ENV"
+          echo "TF_VAR_environment=${{ needs.prepare-and-plan.outputs.environment }}" >> "$GITHUB_ENV"
+          echo "TF_VAR_scanner_image=${{ needs.prepare-and-plan.outputs.scanner_image }}" >> "$GITHUB_ENV"
 
-      - name: Step 3 - Apply infrastructure changes
-        if: ${{ inputs.action == 'apply' }}
+      - name: Auto-check repo files and ensure GCS backend block
         run: |
           set -euo pipefail
-          terraform apply -input=false tfplan
+          if ! grep -rn 'backend\s*"gcs"' *.tf 2>/dev/null; then
+            printf 'terraform {\n  backend "gcs" {}\n}\n' > backend.tf
+          fi
 
-      - name: Step 4 - Destroy infrastructure when requested
-        if: ${{ inputs.action == 'destroy' }}
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Init GCS backend
         run: |
           set -euo pipefail
-          terraform destroy -input=false -auto-approve
+          STATE_BUCKET="zt-tfstate-${TF_VAR_project_id}"
+          STATE_PREFIX="environments/${TF_VAR_environment}"
+
+          terraform init -input=false -reconfigure \
+            -backend-config="bucket=${STATE_BUCKET}" \
+            -backend-config="prefix=${STATE_PREFIX}"
+
+      - name: Execute approved Terraform action
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.action }}" = "apply" ]; then
+            terraform apply -input=false -auto-approve
+          elif [ "${{ inputs.action }}" = "destroy" ]; then
+            terraform destroy -input=false -auto-approve
+          fi
