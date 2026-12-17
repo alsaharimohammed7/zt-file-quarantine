@@ -121,6 +121,25 @@ jobs:
           echo "TF_VAR_environment=$ENV_NAME" >> "$GITHUB_ENV"
           echo "TF_VAR_scanner_image=$DESTROY_IMAGE" >> "$GITHUB_ENV"
 
+      - name: Auto-check repo files and ensure GCS backend block
+        run: |
+          set -euo pipefail
+
+          test -f variables.tf
+          test -d scanner-app
+          test -f scanner-app/Dockerfile
+
+          if ! grep -rn 'backend\s*"gcs"' *.tf 2>/dev/null; then
+            cat <<'EOF' > backend.tf
+terraform {
+  backend "gcs" {}
+}
+EOF
+            echo "Created backend.tf automatically for GCS state isolation."
+          else
+            echo "GCS backend block already exists."
+          fi
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
 
