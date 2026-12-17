@@ -31,9 +31,14 @@ permissions:
   contents: read
   id-token: write
 
+concurrency:
+  group: terraform-${{ inputs.environment }}
+  cancel-in-progress: false
+
 env:
   AR_REPO: zt-quarantine-dev-scanners
   IMAGE_NAME: file-scanner
+  APP_DIR: scanner-app
 
 jobs:
   terraform-by-stage:
@@ -54,35 +59,84 @@ jobs:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           export_default_credentials: true
 
-      - name: Resolve dynamic TF_VAR_* values matching variables.tf
+      - name: Set up Docker Buildx
+        if: ${{ inputs.action == 'plan' || inputs.action == 'apply' }}
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push scanner-app image to Artifact Registry
+        if: ${{ inputs.action == 'plan' || inputs.action == 'apply' }}
         run: |
           set -euo pipefail
           PROJECT_ID="${GCP_PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
           REGION="${{ inputs.region }}"
           ENV_NAME="${{ inputs.environment }}"
-          IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}:latest"
+          REGISTRY_HOST="${REGION}-docker.pkg.dev"
+          IMAGE_BASE="${REGISTRY_HOST}/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
+          TAG_SHA="${GITHUB_SHA::12}"
 
-          FOUND_DIGEST=$(gcloud artifacts docker images list "${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}" \
-            --include-tags --limit=1 --format="value(version)" 2>/dev/null || true)
-          if [ -n "$FOUND_DIGEST" ]; then
-            IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}@${FOUND_DIGEST}"
+          gcloud auth configure-docker "${REGISTRY_HOST}" --quiet
+
+          docker build \
+            -t "${IMAGE_BASE}:${TAG_SHA}" \
+            -t "${IMAGE_BASE}:latest" \
+            "${APP_DIR}"
+
+          docker push "${IMAGE_BASE}:${TAG_SHA}"
+          docker push "${IMAGE_BASE}:latest"
+
+          DIGEST=$(gcloud artifacts docker images describe "${IMAGE_BASE}:${TAG_SHA}" \
+            --format="value(image_summary.digest)" 2>/dev/null || true)
+
+          if [ -n "$DIGEST" ]; then
+            FINAL_IMAGE="${IMAGE_BASE}@${DIGEST}"
+          else
+            FINAL_IMAGE="${IMAGE_BASE}:${TAG_SHA}"
           fi
 
           echo "TF_VAR_project_id=$PROJECT_ID" >> "$GITHUB_ENV"
           echo "TF_VAR_region=$REGION" >> "$GITHUB_ENV"
           echo "TF_VAR_environment=$ENV_NAME" >> "$GITHUB_ENV"
-          echo "TF_VAR_scanner_image=$IMAGE_URI" >> "$GITHUB_ENV"
+          echo "TF_VAR_scanner_image=$FINAL_IMAGE" >> "$GITHUB_ENV"
+
+      - name: Resolve environment variables for destroy
+        if: ${{ inputs.action == 'destroy' }}
+        run: |
+          set -euo pipefail
+          PROJECT_ID="${GCP_PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
+          REGION="${{ inputs.region }}"
+          ENV_NAME="${{ inputs.environment }}"
+          IMAGE_BASE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}"
+
+          DIGEST=$(gcloud artifacts docker images list "${IMAGE_BASE}" \
+            --include-tags --limit=1 --format="value(version)" 2>/dev/null || true)
+
+          if [ -n "$DIGEST" ]; then
+            DESTROY_IMAGE="${IMAGE_BASE}@${DIGEST}"
+          else
+            DESTROY_IMAGE="${IMAGE_BASE}:latest"
+          fi
+
+          echo "TF_VAR_project_id=$PROJECT_ID" >> "$GITHUB_ENV"
+          echo "TF_VAR_region=$REGION" >> "$GITHUB_ENV"
+          echo "TF_VAR_environment=$ENV_NAME" >> "$GITHUB_ENV"
+          echo "TF_VAR_scanner_image=$DESTROY_IMAGE" >> "$GITHUB_ENV"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
 
-      - name: Step 1 - Init and validate Terraform files sequentially
+      - name: Step 1 - Init GCS backend and validate Terraform files sequentially
         run: |
           set -euo pipefail
-          terraform init -input=false
+          STATE_BUCKET="zt-tfstate-${TF_VAR_project_id}"
+          STATE_PREFIX="environments/${TF_VAR_environment}"
+
+          terraform init -input=false -reconfigure \
+            -backend-config="bucket=${STATE_BUCKET}" \
+            -backend-config="prefix=${STATE_PREFIX}"
+
           for tf_file in versions.tf providers.tf variables.tf network.tf compute.tf outputs.tf; do
             if [ -f "$tf_file" ]; then
-              echo "=== Validating context with file: $tf_file ==="
+              echo "=== Checking file: $tf_file ==="
               terraform fmt -check "$tf_file" || true
             fi
           done
