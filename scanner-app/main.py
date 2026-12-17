@@ -64,19 +64,19 @@ def route_and_cleanup(
 ) -> None:
     dest_bucket = storage_client.bucket(dest_bucket_name)
 
-    dest_blob = dest_bucket.blob(src_blob.name)
-    dest_blob.metadata = {
-        **(src_blob.metadata or {}),
-        **metadata,
-    }
-
-    storage_client.bucket(QUARANTINE_BUCKET).copy_blob(
+    copied_blob = storage_client.bucket(QUARANTINE_BUCKET).copy_blob(
         src_blob,
         dest_bucket,
         new_name=src_blob.name,
     )
 
-    src_blob.delete()
+    copied_blob.metadata = {
+        **(copied_blob.metadata or {}),
+        **metadata,
+    }
+    copied_blob.patch()
+
+    src_blob.delete()   
     
 @functions_framework.cloud_event
 def scan_quarantined_file(cloud_event: CloudEvent) -> tuple[str, int]:
