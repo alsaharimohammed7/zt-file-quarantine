@@ -9,6 +9,7 @@ AR_REPO="${AR_REPO:-zt-quarantine-dev-scanners}"
 IMAGE_NAME="${IMAGE_NAME:-file-scanner}"
 APP_DIR="${APP_DIR:-scanner-app}"
 AUTO_APPLY="${AUTO_APPLY:-true}"
+GRANT_BUILD_LOGS_WRITER="${GRANT_BUILD_LOGS_WRITER:-false}"
 
 echo "=== 1. Detecting active GCP project in Cloud Shell ==="
 PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
@@ -41,6 +42,17 @@ gcloud services enable \
   pubsub.googleapis.com \
   iam.googleapis.com \
   --quiet
+
+if [ "$GRANT_BUILD_LOGS_WRITER" = "true" ]; then
+  PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format="value(projectNumber)" 2>/dev/null || true)"
+  if [ -n "$PROJECT_NUMBER" ]; then
+    COMPUTE_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+    gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+      --member="serviceAccount:${COMPUTE_SA}" \
+      --role="roles/logging.logWriter" \
+      --quiet >/dev/null 2>&1 || echo "Note: Could not bind roles/logging.logWriter automatically; continuing."
+  fi
+fi
 
 STATE_BUCKET="zt-tfstate-${PROJECT_ID}"
 if ! gcloud storage buckets describe "gs://${STATE_BUCKET}" --project="$PROJECT_ID" >/dev/null 2>&1; then
@@ -86,8 +98,16 @@ export TF_VAR_region="$REGION"
 export TF_VAR_environment="$ENV_NAME"
 export TF_VAR_scanner_image="$FINAL_IMAGE"
 
-echo "=== 5. Ensuring GCS backend block and running Terraform ==="
-if ! grep -rn 'backend\s*"gcs"' *.tf 2>/dev/null; then
+echo "=== 5. Ensuring Terraform & GCS backend block, then running Terraform ==="
+if ! command -v terraform >/dev/null 2>&1; then
+  echo "Terraform not found. Installing via HashiCorp apt repository..."
+  wget -O - https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(grep -oP '(?<=UBUNTU_CODENAME=).*' /etc/os-release || lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
+  sudo apt-get update -qq && sudo apt-get install -y -qq terraform
+fi
+terraform version
+
+if ! grep -rnE '^[[:space:]]*[^#]*backend[[:space:]]*"gcs"' *.tf 2>/dev/null; then
   printf 'terraform {\n  backend "gcs" {}\n}\n' > backend.tf
 fi
 
