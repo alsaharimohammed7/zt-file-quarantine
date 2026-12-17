@@ -4,18 +4,29 @@ terraform {
   required_providers {
     google = {
       source  = "hashicorp/google"
-      version = "~> 6.0"
+      version = ">= 5.0.0"
+    }
+    google-beta = {
+      source  = "hashicorp/google-beta"
+      version = ">= 5.0.0"
     }
   }
-
-  # يُنصح بإنشاء حاوية GCS مخصصة وتفعيل Versioning عليها ثم فك التعليق
-  # backend "gcs" {
-  #   bucket = "YOUR-TFSTATE-BUCKET-NAME"
-  #   prefix = "zt-file-quarantine/dev"
-  # }
 }
 
 provider "google" {
   project = var.project_id
   region  = var.region
 }
+
+provider "google-beta" {
+  project = var.project_id
+  region  = var.region
+}
+
+# مثال اختياري: منح حساب خدمة معيّن صلاحية كتابة سجلات Cloud Logging
+# عدّل member حسب حساب الخدمة الفعلي لديك في المشروع إذا احتجته من Terraform:
+# resource "google_project_iam_member" "log_writer" {
+#   project = var.project_id
+#   role    = "roles/logging.logWriter"
+#   member  = "serviceAccount:${var.scanner_service_account_email}"
+# }
