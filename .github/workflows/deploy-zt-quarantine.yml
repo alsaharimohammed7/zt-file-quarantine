@@ -6,19 +6,32 @@ on:
       action:
         description: "Execution mode: plan, apply, or destroy"
         required: true
-        default: "apply"
+        default: "plan"
         type: choice
         options:
           - plan
           - apply
           - destroy
+      environment:
+        description: "Target environment (must match variables.tf validation)"
+        required: true
+        default: "dev"
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+      region:
+        description: "GCP region"
+        required: true
+        default: "us-central1"
+        type: string
 
 permissions:
   contents: read
   id-token: write
 
 env:
-  GCP_REGION: us-central1
   AR_REPO: zt-quarantine-dev-scanners
   IMAGE_NAME: file-scanner
 
@@ -41,37 +54,35 @@ jobs:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           export_default_credentials: true
 
-      - name: Resolve dynamic project and image values
-        id: vars
+      - name: Resolve dynamic TF_VAR_* values matching variables.tf
         run: |
           set -euo pipefail
           PROJECT_ID="${GCP_PROJECT_ID:-$(gcloud config get-value project 2>/dev/null)}"
-          REGION="${GCP_REGION}"
+          REGION="${{ inputs.region }}"
+          ENV_NAME="${{ inputs.environment }}"
           IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}:latest"
 
-          # إذا وُجدت صورة أحدث أو مطابقة للـ commit الحالي في Artifact Registry يتم استخدامها تلقائياً
           FOUND_DIGEST=$(gcloud artifacts docker images list "${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}" \
             --include-tags --limit=1 --format="value(version)" 2>/dev/null || true)
           if [ -n "$FOUND_DIGEST" ]; then
             IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/${IMAGE_NAME}@${FOUND_DIGEST}"
           fi
 
-          echo "project_id=$PROJECT_ID" >> "$GITHUB_OUTPUT"
-          echo "scanner_image=$IMAGE_URI" >> "$GITHUB_OUTPUT"
           echo "TF_VAR_project_id=$PROJECT_ID" >> "$GITHUB_ENV"
-          echo "TF_VAR_scanner_image=$IMAGE_URI" >> "$GITHUB_ENV"
           echo "TF_VAR_region=$REGION" >> "$GITHUB_ENV"
+          echo "TF_VAR_environment=$ENV_NAME" >> "$GITHUB_ENV"
+          echo "TF_VAR_scanner_image=$IMAGE_URI" >> "$GITHUB_ENV"
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
 
-      - name: Step 1 - Validate Terraform files sequentially
+      - name: Step 1 - Init and validate Terraform files sequentially
         run: |
           set -euo pipefail
           terraform init -input=false
           for tf_file in versions.tf providers.tf variables.tf network.tf compute.tf outputs.tf; do
             if [ -f "$tf_file" ]; then
-              echo "=== Checking file: $tf_file ==="
+              echo "=== Validating context with file: $tf_file ==="
               terraform fmt -check "$tf_file" || true
             fi
           done
