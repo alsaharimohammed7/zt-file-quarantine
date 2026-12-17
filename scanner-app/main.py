@@ -76,8 +76,9 @@ def route_and_cleanup(
     }
     copied_blob.patch()
 
-    src_blob.delete()   
-    
+    src_blob.delete()
+
+
 @functions_framework.cloud_event
 def scan_quarantined_file(cloud_event: CloudEvent) -> tuple[str, int]:
     data = cloud_event.data or {}
@@ -136,4 +137,5 @@ def scan_quarantined_file(cloud_event: CloudEvent) -> tuple[str, int]:
             }
         )
     )
-    return "Scanned", 200
+
+    return "OK", 200
