@@ -130,11 +130,7 @@ jobs:
           test -f scanner-app/Dockerfile
 
           if ! grep -rn 'backend\s*"gcs"' *.tf 2>/dev/null; then
-            cat <<'EOF' > backend.tf
-terraform {
-  backend "gcs" {}
-}
-EOF
+            printf 'terraform {\n  backend "gcs" {}\n}\n' > backend.tf
             echo "Created backend.tf automatically for GCS state isolation."
           else
             echo "GCS backend block already exists."
