@@ -74,7 +74,6 @@ def route_and_cleanup(
         src_blob,
         dest_bucket,
         new_name=src_blob.name,
-        destination_blob=dest_blob,
     )
 
     src_blob.delete()

@@ -16,7 +16,7 @@ resource "google_compute_subnetwork" "scanner_subnet" {
 }
 
 resource "google_vpc_access_connector" "scanner_connector" {
-  name          = "${local.name_prefix}-vpc-conn"
+  name          = "zt-q-dev-conn"
   project       = var.project_id
   region        = var.region
   ip_cidr_range = "10.20.1.0/28"
