@@ -3,7 +3,9 @@ resource "google_compute_network" "zt_vpc" {
   project                 = var.project_id
   auto_create_subnetworks = false
 
-  depends_on = [google_project_service.enabled_apis["compute.googleapis.com"]]
+  depends_on = [
+    google_project_service.enabled_apis["compute.googleapis.com"]
+  ]
 }
 
 resource "google_compute_subnetwork" "scanner_subnet" {
@@ -19,10 +21,18 @@ resource "google_vpc_access_connector" "scanner_connector" {
   name    = local.vpc_connector_id
   project = var.project_id
   region  = var.region
+
   subnet {
     name       = google_compute_subnetwork.scanner_subnet.name
     project_id = var.project_id
   }
 
-  depends_on = [google_project_service.enabled_apis["vpcaccess.googleapis.com"]]
+  min_instances = 2
+  max_instances = 3
+
+  machine_type = "e2-micro"
+
+  depends_on = [
+    google_project_service.enabled_apis["vpcaccess.googleapis.com"]
+  ]
 }
