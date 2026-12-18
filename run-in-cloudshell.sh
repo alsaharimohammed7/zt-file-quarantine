@@ -1,123 +1,138 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ---------------------------------------------------------------------------
-# تشغيل بنية Zero-Trust لفحص وعزل الملفات عبر Terraform من Cloud Shell
-# يلتقط المشروع النشط تلقائياً ويعزل الحالة ويدعم معرّفاً فريداً RUN_ID
-# لتفادي أي بقايا قديمة (مثل أدوار محذوفة أو مفاتيح KMS مجدولة للإتلاف).
-# ---------------------------------------------------------------------------
+# ==========================================
+# Zero-Trust File Quarantine - Cloud Shell Runner
+# ==========================================
 
-REPO_DIR="${REPO_DIR:-$HOME/zt-file-quarantine}"
-GIT_BRANCH="${GIT_BRANCH:-main}"
+echo "=== 1. Detecting active GCP project in Cloud Shell ==="
+PROJECT_ID="${PROJECT_ID:-$(gcloud config get-value project 2>/dev/null || true)}"
 REGION="${REGION:-us-central1}"
 ENV_NAME="${ENV_NAME:-dev}"
-IMAGE_REPO_NAME="${IMAGE_REPO_NAME:-zt-quarantine-dev-scanners}"
-IMAGE_NAME="${IMAGE_NAME:-file-scanner}"
-AUTO_APPLY="${AUTO_APPLY:-true}"
+AUTO_APPLY="${AUTO_APPLY:-false}"
+RUN_ID="${RUN_ID:-zt01a2}"
 
-# إذا لم يُمرّر RUN_ID يدوياً، نولّد معرّفاً قصيراً فريداً لتفادي بقايا الموارد القديمة
-# إذا أردت تثبيت نفس الأسماء عبر تشغيلات متعددة، مرر RUN_ID ثابتاً مثل RUN_ID=v1
-RUN_ID="${RUN_ID:-$(date +%Y%m%d%H%M%S | sha256sum | cut -c1-6)}"
-
-PROJECT_ID="${PROJECT_ID:-${1:-$(gcloud config get-value project 2>/dev/null || true)}}"
-if [[ -z "$PROJECT_ID" ]]; then
-  echo "خطأ: لا يوجد مشروع GCP نشط. اختر مشروعاً عبر: gcloud config set project <PROJECT_ID>"
+if [[ -z "${PROJECT_ID}" || "${PROJECT_ID}" == "(unset)" ]]; then
+  echo "ERROR: No active GCP project detected. Run: gcloud config set project <PROJECT_ID>"
   exit 1
 fi
 
-gcloud config set project "$PROJECT_ID" >/dev/null
+SHORT_RUN_ID="$(printf '%s' "${RUN_ID}" | tr -cd 'a-zA-Z0-9' | tr '[:upper:]' '[:lower:]' | cut -c1-6)"
+SHORT_RUN_ID="${SHORT_RUN_ID:-zt01a2}"
 
-echo "=== 1. Project & Run Context ==="
-echo "Project : $PROJECT_ID"
-echo "Region  : $REGION"
-echo "Env     : $ENV_NAME"
-echo "Run ID  : $RUN_ID"
+gcloud config set project "${PROJECT_ID}" >/dev/null
+echo "Using project: ${PROJECT_ID} | region: ${REGION} | env: ${ENV_NAME} | run_id: ${SHORT_RUN_ID}"
 
-cd "$REPO_DIR"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${REPO_DIR}"
 
-echo "=== 2. Syncing Git repository ($GIT_BRANCH) ==="
-git fetch origin "$GIT_BRANCH"
-git checkout "$GIT_BRANCH"
-git pull --ff-only origin "$GIT_BRANCH"
+echo "=== 2. Fetching latest code from Git ==="
+if [[ -d ".git" ]]; then
+  git fetch origin main || true
+  # لا يستخدم reset --hard حتى لا يمسح تعديلاتك المحلية بالخطأ
+  git status -s || true
+fi
 
-echo "=== 3. Enabling required GCP APIs ==="
+echo "=== 3. Enabling required APIs and ensuring state bucket & Artifact Registry ==="
 gcloud services enable \
   artifactregistry.googleapis.com \
   cloudbuild.googleapis.com \
   cloudkms.googleapis.com \
-  compute.googleapis.com \
+  cloudresourcemanager.googleapis.com \
   eventarc.googleapis.com \
   iam.googleapis.com \
-  pubsub.googleapis.com \
+  iamcredentials.googleapis.com \
+  logging.googleapis.com \
   run.googleapis.com \
+  secretmanager.googleapis.com \
   storage.googleapis.com \
   vpcaccess.googleapis.com \
-  --project="$PROJECT_ID"
+  --project="${PROJECT_ID}"
 
 STATE_BUCKET="zt-tfstate-${PROJECT_ID}"
-STATE_PREFIX="environments/${ENV_NAME}-${RUN_ID}"
+STATE_PREFIX="zt-quarantine/${ENV_NAME}/${SHORT_RUN_ID}"
 
-echo "=== 4. Ensuring Terraform state bucket & Artifact Registry ==="
-if ! gcloud storage buckets describe "gs://${STATE_BUCKET}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+if ! gcloud storage buckets describe "gs://${STATE_BUCKET}" >/dev/null 2>&1; then
+  echo "Creating gs://${STATE_BUCKET}/ ..."
   gcloud storage buckets create "gs://${STATE_BUCKET}" \
-    --project="$PROJECT_ID" \
-    --location="$REGION" \
+    --project="${PROJECT_ID}" \
+    --location="${REGION}" \
     --uniform-bucket-level-access
-  gcloud storage buckets update "gs://${STATE_BUCKET}" \
-    --project="$PROJECT_ID" \
-    --versioning
+  gcloud storage buckets update "gs://${STATE_BUCKET}" --versioning
+else
+  echo "State bucket gs://${STATE_BUCKET} already exists."
 fi
 
-if ! gcloud artifacts repositories describe "$IMAGE_REPO_NAME" \
-  --location="$REGION" \
-  --project="$PROJECT_ID" >/dev/null 2>&1; then
-  gcloud artifacts repositories create "$IMAGE_REPO_NAME" \
-    --repository-format=docker \
-    --location="$REGION" \
-    --project="$PROJECT_ID" \
-    --description="Zero-Trust scanner container images"
-fi
-
+IMAGE_REPO_NAME="zt-quarantine-${ENV_NAME}-scanners"
+IMAGE_NAME="file-scanner"
 IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${IMAGE_REPO_NAME}/${IMAGE_NAME}:latest"
 
-echo "=== 5. Building and pushing scanner image ==="
-gcloud builds submit "$REPO_DIR/scanner-app" \
-  --tag="$IMAGE_URI" \
-  --project="$PROJECT_ID"
+if ! gcloud artifacts repositories describe "${IMAGE_REPO_NAME}" \
+  --location="${REGION}" \
+  --project="${PROJECT_ID}" >/dev/null 2>&1; then
+  gcloud artifacts repositories create "${IMAGE_REPO_NAME}" \
+    --repository-format=docker \
+    --location="${REGION}" \
+    --project="${PROJECT_ID}" \
+    --description="Docker repository for Zero-Trust file scanner"
+else
+  echo "Artifact Registry repo ${IMAGE_REPO_NAME} already exists."
+fi
 
-echo "=== 6. Configuring GCS backend & running Terraform ==="
-cat > "$REPO_DIR/backend.tf" <<EOF
+echo "=== 4. Building and pushing scanner-app image ==="
+if [[ -d "${REPO_DIR}/scanner-app" ]]; then
+  gcloud builds submit "${REPO_DIR}/scanner-app" \
+    --tag="${IMAGE_URI}" \
+    --project="${PROJECT_ID}"
+else
+  echo "WARNING: scanner-app directory not found in ${REPO_DIR}. Skipping image build."
+fi
+
+echo "=== 5. Ensuring Terraform & GCS backend block, then running Terraform ==="
+export PATH="$HOME/bin:$PATH"
+TF_VERSION="1.9.8"
+TF_BIN="$HOME/bin/terraform"
+
+if [[ ! -x "${TF_BIN}" ]] || ! "${TF_BIN}" version >/dev/null 2>&1; then
+  echo "Installing Terraform v${TF_VERSION} into \$HOME/bin ..."
+  mkdir -p "$HOME/bin"
+  curl -fsSL "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip" -o /tmp/tf.zip
+  unzip -o /tmp/tf.zip -d "$HOME/bin" >/dev/null
+  rm -f /tmp/tf.zip
+  chmod +x "${TF_BIN}"
+fi
+
+"${TF_BIN}" version
+
+cat > "${REPO_DIR}/backend.tf" <<EOF
 terraform {
   backend "gcs" {}
 }
 EOF
 
-# نسخ احتياطي لأي حالة محلية قديمة قبل التهيئة
-if [[ -f "$REPO_DIR/terraform.tfstate" ]]; then
-  cp "$REPO_DIR/terraform.tfstate" "$HOME/terraform.tfstate.local-backup-$(date +%s)"
-fi
+export TF_VAR_project_id="${PROJECT_ID}"
+export TF_VAR_region="${REGION}"
+export TF_VAR_env_name="${ENV_NAME}"
+export TF_VAR_run_id="${SHORT_RUN_ID}"
+export TF_VAR_scanner_image="${IMAGE_URI}"
 
-export TF_VAR_project_id="$PROJECT_ID"
-export TF_VAR_region="$REGION"
-export TF_VAR_environment="$ENV_NAME"
-export TF_VAR_run_id="$RUN_ID"
-
-terraform init -reconfigure \
+"${TF_BIN}" init -reconfigure \
   -backend-config="bucket=${STATE_BUCKET}" \
   -backend-config="prefix=${STATE_PREFIX}"
 
-terraform validate
+"${TF_BIN}" validate
 
-terraform plan \
+"${TF_BIN}" plan \
   -var="project_id=${PROJECT_ID}" \
   -var="region=${REGION}" \
-  -var="environment=${ENV_NAME}" \
-  -var="run_id=${RUN_ID}" \
-  -out="$REPO_DIR/tfplan"
+  -var="env_name=${ENV_NAME}" \
+  -var="run_id=${SHORT_RUN_ID}" \
+  -var="scanner_image=${IMAGE_URI}" \
+  -out=tfplan
 
-if [[ "$AUTO_APPLY" == "true" ]]; then
-  terraform apply -auto-approve "$REPO_DIR/tfplan"
-  echo "=== Done: Zero-Trust infrastructure applied cleanly on $PROJECT_ID (run_id=$RUN_ID) ==="
+if [[ "${AUTO_APPLY}" == "true" ]]; then
+  echo "=== 6. Applying Terraform plan ==="
+  "${TF_BIN}" apply -auto-approve tfplan
 else
-  echo "=== Plan saved to $REPO_DIR/tfplan (AUTO_APPLY=$AUTO_APPLY) ==="
+  echo "=== Plan completed (set AUTO_APPLY=true to apply automatically) ==="
 fi
