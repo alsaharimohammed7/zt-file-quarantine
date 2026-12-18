@@ -3,18 +3,18 @@ resource "google_kms_key_ring" "quarantine_ring" {
   location = var.region
   project  = var.project_id
 
-  depends_on = [google_project_service.enabled_apis]
+  depends_on = [google_project_service.enabled_apis["cloudkms.googleapis.com"]]
 }
 
 resource "google_kms_crypto_key" "clean_bucket_key" {
   name            = "${local.name_prefix}-clean-key"
   key_ring        = google_kms_key_ring.quarantine_ring.id
-  rotation_period = "7776000s" # تدوير المفتاح كل 90 يوماً
+  rotation_period = "7776000s"
 
   labels = local.common_labels
 
   lifecycle {
-    prevent_destroy = false # يُنصح بتغييرها إلى true في بيئة الإنتاج (prod)
+    prevent_destroy = false
   }
 }
 
