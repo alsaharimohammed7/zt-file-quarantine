@@ -56,12 +56,6 @@ resource "google_project_iam_member" "eventarc_receiver" {
   member  = "serviceAccount:${google_service_account.eventarc_sa.email}"
 }
 
-resource "google_project_iam_member" "eventarc_run_invoker" {
-  project = var.project_id
-  role    = "roles/run.invoker"
-  member  = "serviceAccount:${google_service_account.eventarc_sa.email}"
-}
-
 resource "google_storage_bucket_iam_member" "scanner_quarantine_processor" {
   bucket = google_storage_bucket.quarantine.name
   role   = google_project_iam_custom_role.quarantine_processor_role.id
