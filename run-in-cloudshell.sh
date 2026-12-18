@@ -112,7 +112,7 @@ EOF
 
 export TF_VAR_project_id="${PROJECT_ID}"
 export TF_VAR_region="${REGION}"
-export TF_VAR_env_name="${ENV_NAME}"
+export TF_VAR_environment="${ENV_NAME}"
 export TF_VAR_run_id="${SHORT_RUN_ID}"
 export TF_VAR_scanner_image="${IMAGE_URI}"
 
@@ -125,7 +125,7 @@ export TF_VAR_scanner_image="${IMAGE_URI}"
 "${TF_BIN}" plan \
   -var="project_id=${PROJECT_ID}" \
   -var="region=${REGION}" \
-  -var="env_name=${ENV_NAME}" \
+  -var="environment=${ENV_NAME}" \
   -var="run_id=${SHORT_RUN_ID}" \
   -var="scanner_image=${IMAGE_URI}" \
   -out=tfplan
