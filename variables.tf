@@ -1,44 +1,39 @@
 variable "project_id" {
-  description = "معرف مشروع Google Cloud"
+  description = "معرّف مشروع Google Cloud المستهدف"
   type        = string
 }
 
 variable "region" {
-  description = "المنطقة الجغرافية للموارد (مثل us-central1 أو europe-west1 أو me-central2)"
+  description = "منطقة نشر الموارد في Google Cloud"
   type        = string
   default     = "us-central1"
 }
 
 variable "environment" {
-  description = "اسم البيئة (dev, staging, prod)"
+  description = "اسم البيئة (مثل dev أو staging أو prod)"
   type        = string
   default     = "dev"
-
-  validation {
-    condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "يجب أن تكون البيئة إحدى القيم: dev أو staging أو prod."
-  }
 }
 
-variable "name_prefix" {
-  description = "البادئة الأساسية لتسمية الموارد"
+variable "run_id" {
+  description = "معرّف فريد قصير لمنع التصادم مع أدوار محذوفة أو مفاتيح KMS مجدولة للإتلاف سابقاً"
   type        = string
-  default     = "zt-quarantine"
+  default     = ""
 }
 
 variable "scanner_image" {
-  description = "مسار صورة حاوية محرك الفحص في Artifact Registry"
+  description = "المسار الكامل لصورة حاوية الفاحص في Artifact Registry"
   type        = string
 }
 
-variable "forensics_retention_days" {
-  description = "مدة الاحتفاظ بالملفات المشبوهة في حاوية الأدلة الجنائية بالأيام"
-  type        = number
-  default     = 90
+variable "subnet_cidr" {
+  description = "نطاق IP الفرعي الخاص بموصل VPC"
+  type        = string
+  default     = "10.10.0.0/28"
 }
 
-variable "quarantine_ttl_days" {
-  description = "مدة حذف الملفات العالقة في الحجر الصحي تلقائياً بالأيام"
-  type        = number
-  default     = 7
+variable "connector_ip_cidr" {
+  description = "نطاق IP الخاص بـ Serverless VPC Access Connector"
+  type        = string
+  default     = "10.10.1.0/28"
 }
