@@ -63,14 +63,6 @@ resource "google_storage_bucket_iam_member" "scanner_forensics_creator" {
   member = "serviceAccount:${google_service_account.scanner_sa.email}"
 }
 
-resource "google_artifact_registry_repository_iam_member" "scanner_reader" {
-  location   = var.region
-  project    = var.project_id
-  repository = google_artifact_registry_repository.scanners.repository_id
-  role       = "roles/artifactregistry.reader"
-  member     = "serviceAccount:${google_service_account.scanner_sa.email}"
-}
-
 resource "google_kms_crypto_key_iam_member" "clean_bucket_kms_encrypter" {
   crypto_key_id = google_kms_crypto_key.clean_bucket_key.id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
