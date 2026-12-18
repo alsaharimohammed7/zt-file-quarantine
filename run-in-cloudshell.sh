@@ -111,7 +111,7 @@ if ! grep -rnE '^[[:space:]]*[^#]*backend[[:space:]]*"gcs"' *.tf 2>/dev/null; th
   printf 'terraform {\n  backend "gcs" {}\n}\n' > backend.tf
 fi
 
-terraform init -input=false -reconfigure \
+terraform init -input=false -migrate-state -force-copy \
   -backend-config="bucket=${STATE_BUCKET}" \
   -backend-config="prefix=environments/${ENV_NAME}"
 
