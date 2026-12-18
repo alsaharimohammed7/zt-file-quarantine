@@ -23,7 +23,6 @@ resource "google_vpc_access_connector" "scanner_connector" {
     name       = google_compute_subnetwork.scanner_subnet.name
     project_id = var.project_id
   }
-  ip_cidr_range = var.connector_ip_cidr
 
   depends_on = [google_project_service.enabled_apis["vpcaccess.googleapis.com"]]
 }
