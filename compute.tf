@@ -6,16 +6,6 @@ resource "google_cloud_run_v2_service" "file_scanner" {
   deletion_protection = false
   labels              = local.common_labels
 
-resource "google_cloud_run_v2_service_iam_member" "eventarc_invoker" {
-  project  = var.project_id
-  location = var.region
-
-  name = google_cloud_run_v2_service.file_scanner.name
-
-  role   = "roles/run.invoker"
-  member = "serviceAccount:${google_service_account.eventarc_sa.email}"
-}
-
   template {
     service_account = google_service_account.scanner_sa.email
 
@@ -31,10 +21,12 @@ resource "google_cloud_run_v2_service_iam_member" "eventarc_invoker" {
         name  = "QUARANTINE_BUCKET"
         value = google_storage_bucket.quarantine.name
       }
+
       env {
         name  = "CLEAN_BUCKET"
         value = google_storage_bucket.clean.name
       }
+
       env {
         name  = "FORENSICS_BUCKET"
         value = google_storage_bucket.forensics.name
@@ -53,6 +45,14 @@ resource "google_cloud_run_v2_service_iam_member" "eventarc_invoker" {
     google_project_service.enabled_apis["run.googleapis.com"],
     google_artifact_registry_repository_iam_member.scanner_reader,
   ]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "eventarc_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.file_scanner.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.eventarc_sa.email}"
 }
 
 resource "google_eventarc_trigger" "quarantine_upload_trigger" {
