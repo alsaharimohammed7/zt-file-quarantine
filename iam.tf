@@ -12,7 +12,7 @@ resource "google_project_iam_custom_role" "quarantine_processor_role" {
 }
 
 resource "google_service_account" "scanner_sa" {
-  account_id   = "${local.short_prefix}-scan"
+  account_id   = local.scanner_sa_id
   project      = var.project_id
   display_name = "Zero-Trust Scanner SA (${local.name_prefix})"
 
@@ -20,7 +20,7 @@ resource "google_service_account" "scanner_sa" {
 }
 
 resource "google_service_account" "eventarc_sa" {
-  account_id   = "${local.short_prefix}-evnt"
+  account_id   = local.eventarc_sa_id
   project      = var.project_id
   display_name = "Zero-Trust Eventarc SA (${local.name_prefix})"
 
