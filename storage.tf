@@ -1,14 +1,3 @@
-resource "google_artifact_registry_repository" "scanners" {
-  location      = var.region
-  project       = var.project_id
-  repository_id = "${local.name_prefix}-scanners"
-  description   = "مستودع صور حاويات محرك فحص الملفات"
-  format        = "DOCKER"
-  labels        = local.common_labels
-
-  depends_on = [google_project_service.enabled_apis["artifactregistry.googleapis.com"]]
-}
-
 resource "google_storage_bucket" "quarantine" {
   name                        = "${local.name_prefix}-quarantine-${var.project_id}"
   project                     = var.project_id
