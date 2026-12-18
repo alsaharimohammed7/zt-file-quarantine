@@ -6,6 +6,10 @@ locals {
   short_prefix   = "zt-q-${var.environment}${local.effective_suffix}"
   custom_role_id = "zt_quarantine_${var.environment}_quarantine_processor${local.role_suffix}"
 
+  scanner_sa_id    = "${local.short_prefix}-scanner-sa"
+  eventarc_sa_id   = "${local.short_prefix}-eventarc-sa"
+  vpc_connector_id = "${local.short_prefix}-conn"
+
   common_labels = {
     project     = "zt-file-quarantine"
     environment = var.environment
