@@ -2,22 +2,11 @@ resource "google_project_iam_custom_role" "quarantine_processor_role" {
   role_id     = local.custom_role_id
   project     = var.project_id
   title       = "Zero-Trust Quarantine Processor (${local.name_prefix})"
-  description = "صلاحيات قراءة وحذف الملفات من حاوية العزل فقط"
+  description = "Allows scanner to read and delete objects in quarantine bucket"
+
   permissions = [
     "storage.objects.get",
     "storage.objects.delete",
-  ]
-
-resource "google_project_iam_custom_role" "scanner_destination_writer_role" {
-  role_id     = local.scanner_destination_role_id
-  project     = var.project_id
-
-  title       = "Zero Trust Scanner Destination Writer"
-  description = "Allows scanner to create objects and update object metadata"
-
-  permissions = [
-    "storage.objects.create",
-    "storage.objects.update"
   ]
 
   depends_on = [
@@ -25,7 +14,20 @@ resource "google_project_iam_custom_role" "scanner_destination_writer_role" {
   ]
 }
 
-  depends_on = [google_project_service.enabled_apis["iam.googleapis.com"]]
+resource "google_project_iam_custom_role" "scanner_destination_writer_role" {
+  role_id     = local.scanner_destination_role_id
+  project     = var.project_id
+  title       = "Zero-Trust Scanner Destination Writer"
+  description = "Allows scanner to create and update destination objects"
+
+  permissions = [
+    "storage.objects.create",
+    "storage.objects.update",
+  ]
+
+  depends_on = [
+    google_project_service.enabled_apis["iam.googleapis.com"]
+  ]
 }
 
 resource "google_service_account" "scanner_sa" {
@@ -33,7 +35,9 @@ resource "google_service_account" "scanner_sa" {
   project      = var.project_id
   display_name = "Zero-Trust Scanner SA (${local.name_prefix})"
 
-  depends_on = [google_project_service.enabled_apis["iam.googleapis.com"]]
+  depends_on = [
+    google_project_service.enabled_apis["iam.googleapis.com"]
+  ]
 }
 
 resource "google_service_account" "eventarc_sa" {
@@ -41,7 +45,9 @@ resource "google_service_account" "eventarc_sa" {
   project      = var.project_id
   display_name = "Zero-Trust Eventarc SA (${local.name_prefix})"
 
-  depends_on = [google_project_service.enabled_apis["iam.googleapis.com"]]
+  depends_on = [
+    google_project_service.enabled_apis["iam.googleapis.com"]
+  ]
 }
 
 resource "google_project_iam_member" "gcs_pubsub_publisher" {
@@ -64,17 +70,13 @@ resource "google_storage_bucket_iam_member" "scanner_quarantine_processor" {
 
 resource "google_storage_bucket_iam_member" "scanner_clean_creator" {
   bucket = google_storage_bucket.clean.name
-
-  role = google_project_iam_custom_role.scanner_destination_writer_role.id
-
+  role   = google_project_iam_custom_role.scanner_destination_writer_role.id
   member = "serviceAccount:${google_service_account.scanner_sa.email}"
 }
 
 resource "google_storage_bucket_iam_member" "scanner_forensics_creator" {
   bucket = google_storage_bucket.forensics.name
-
-  role = google_project_iam_custom_role.scanner_destination_writer_role.id
-
+  role   = google_project_iam_custom_role.scanner_destination_writer_role.id
   member = "serviceAccount:${google_service_account.scanner_sa.email}"
 }
 
