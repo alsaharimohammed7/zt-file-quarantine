@@ -99,9 +99,9 @@ export TF_VAR_environment="$ENV_NAME"
 export TF_VAR_scanner_image="$FINAL_IMAGE"
 
 echo "=== 5. Ensuring Terraform & GCS backend block, then running Terraform ==="
-if ! command -v terraform >/dev/null 2>&1; then
-  echo "Terraform not found. Installing via HashiCorp apt repository..."
-  wget -O - https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+if ! terraform version >/dev/null 2>&1; then
+  echo "Real Terraform binary not found or not runnable. Installing via HashiCorp apt repository..."
+  wget -qO - https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
   echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(grep -oP '(?<=UBUNTU_CODENAME=).*' /etc/os-release || lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
   sudo apt-get update -qq && sudo apt-get install -y -qq terraform
 fi
@@ -120,6 +120,7 @@ terraform plan -input=false -out=tfplan
 
 if [ "$AUTO_APPLY" = "true" ]; then
   terraform apply -input=false tfplan
+  rm -f tfplan
   echo "=== Done: Infrastructure built and applied cleanly ==="
 else
   echo "=== Plan completed (set AUTO_APPLY=true to apply automatically) ==="
