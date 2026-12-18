@@ -70,13 +70,17 @@ resource "google_storage_bucket_iam_member" "scanner_quarantine_processor" {
 
 resource "google_storage_bucket_iam_member" "scanner_clean_creator" {
   bucket = google_storage_bucket.clean.name
-  role   = "roles/storage.objectCreator"
+
+  role = google_project_iam_custom_role.scanner_destination_writer_role.id
+
   member = "serviceAccount:${google_service_account.scanner_sa.email}"
 }
 
 resource "google_storage_bucket_iam_member" "scanner_forensics_creator" {
   bucket = google_storage_bucket.forensics.name
-  role   = "roles/storage.objectCreator"
+
+  role = google_project_iam_custom_role.scanner_destination_writer_role.id
+
   member = "serviceAccount:${google_service_account.scanner_sa.email}"
 }
 
