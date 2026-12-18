@@ -83,7 +83,7 @@ resource "google_eventarc_trigger" "quarantine_upload_trigger" {
   depends_on = [
     google_project_service.enabled_apis["eventarc.googleapis.com"],
     google_project_iam_member.eventarc_receiver,
-    google_project_iam_member.eventarc_run_invoker,
+    google_cloud_run_v2_service_iam_member.eventarc_invoker,
     google_project_iam_member.gcs_pubsub_publisher,
   ]
 }
