@@ -8,6 +8,23 @@ resource "google_project_iam_custom_role" "quarantine_processor_role" {
     "storage.objects.delete",
   ]
 
+resource "google_project_iam_custom_role" "scanner_destination_writer_role" {
+  role_id     = local.scanner_destination_role_id
+  project     = var.project_id
+
+  title       = "Zero Trust Scanner Destination Writer"
+  description = "Allows scanner to create objects and update object metadata"
+
+  permissions = [
+    "storage.objects.create",
+    "storage.objects.update"
+  ]
+
+  depends_on = [
+    google_project_service.enabled_apis["iam.googleapis.com"]
+  ]
+}
+
   depends_on = [google_project_service.enabled_apis["iam.googleapis.com"]]
 }
 
