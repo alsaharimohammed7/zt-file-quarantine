@@ -3,7 +3,7 @@ resource "google_compute_network" "zt_vpc" {
   project                 = var.project_id
   auto_create_subnetworks = false
 
-  depends_on = [google_project_service.enabled_apis]
+  depends_on = [google_project_service.enabled_apis["compute.googleapis.com"]]
 }
 
 resource "google_compute_subnetwork" "scanner_subnet" {
@@ -11,18 +11,19 @@ resource "google_compute_subnetwork" "scanner_subnet" {
   project                  = var.project_id
   region                   = var.region
   network                  = google_compute_network.zt_vpc.id
-  ip_cidr_range            = "10.20.0.0/24"
+  ip_cidr_range            = var.subnet_cidr
   private_ip_google_access = true
 }
 
 resource "google_vpc_access_connector" "scanner_connector" {
-  name          = "zt-q-dev-conn"
+  name          = "${local.short_prefix}-conn"
   project       = var.project_id
   region        = var.region
-  ip_cidr_range = "10.20.1.0/28"
-  network       = google_compute_network.zt_vpc.name
-  min_instances = 2
-  max_instances = 3
+  subnet {
+    name       = google_compute_subnetwork.scanner_subnet.name
+    project_id = var.project_id
+  }
+  ip_cidr_range = var.connector_ip_cidr
 
-  depends_on = [google_project_service.enabled_apis]
+  depends_on = [google_project_service.enabled_apis["vpcaccess.googleapis.com"]]
 }
