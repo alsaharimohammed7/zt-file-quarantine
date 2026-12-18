@@ -31,9 +31,3 @@ variable "subnet_cidr" {
   type        = string
   default     = "10.10.0.0/28"
 }
-
-variable "connector_ip_cidr" {
-  description = "نطاق IP الخاص بـ Serverless VPC Access Connector"
-  type        = string
-  default     = "10.10.1.0/28"
-}
