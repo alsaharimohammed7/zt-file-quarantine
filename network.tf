@@ -16,9 +16,9 @@ resource "google_compute_subnetwork" "scanner_subnet" {
 }
 
 resource "google_vpc_access_connector" "scanner_connector" {
-  name          = "${local.short_prefix}-conn"
-  project       = var.project_id
-  region        = var.region
+  name    = local.vpc_connector_id
+  project = var.project_id
+  region  = var.region
   subnet {
     name       = google_compute_subnetwork.scanner_subnet.name
     project_id = var.project_id
